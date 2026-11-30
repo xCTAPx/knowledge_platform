@@ -10,6 +10,7 @@
   gap: 10px;
   max-height: 360px;
   overflow: auto;
+  overflow-anchor: none;
 }
 
 .msg p {

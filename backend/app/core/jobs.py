@@ -1,6 +1,9 @@
 import logging
+import os
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -11,6 +14,8 @@ from urllib3.exceptions import InvalidHeader
 from urllib3.util.retry import Retry
 
 from redis import Redis
+from redis.exceptions import LockError
+from redis.lock import Lock
 from rq import Queue
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -36,6 +41,38 @@ log = logging.getLogger(__name__)
 
 def _enqueue(queue: str, func: Callable[..., None], *args: int) -> None:
     Queue(queue, connection=Redis.from_url(settings.redis_url)).enqueue(func, *args, job_timeout=JOB_TIMEOUT)
+
+
+@contextmanager
+def _guard(kind: str, item_id: int) -> Iterator[None]:
+    lock = Lock(
+        Redis.from_url(settings.redis_url),
+        f"lock:{kind}:{item_id}",
+        timeout=JOB_TIMEOUT,
+        thread_local=False,
+        raise_on_release_error=False,
+    )
+    lock.acquire()
+    stop = threading.Event()
+
+    def renew() -> None:
+        while not stop.wait(JOB_TIMEOUT / 3):
+            try:
+                lock.reacquire()
+            except LockError:
+                log.error("lost lock %s, stopping worker", lock.name)
+                os._exit(1)
+            except Exception:
+                log.exception("lock renew failed %s", lock.name)
+
+    thread = threading.Thread(target=renew, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+        lock.release()
 
 
 def _stage(db: Session, kind: str, item_id: int, gen: int) -> None:
@@ -246,7 +283,8 @@ def _fail_note(note_id: int, gen: int) -> None:
 
 
 def run_index_note(note_id: int, gen: int) -> None:
-    _tries(lambda: _finish_note(note_id, gen), lambda: _fail_note(note_id, gen))
+    with _guard("note", note_id):
+        _tries(lambda: _finish_note(note_id, gen), lambda: _fail_note(note_id, gen))
 
 
 def _finish_file(file_id: int) -> None:
@@ -286,7 +324,8 @@ def _fail_file(file_id: int) -> None:
 
 
 def run_index_file(file_id: int) -> None:
-    _tries(lambda: _finish_file(file_id), lambda: _fail_file(file_id))
+    with _guard("file", file_id):
+        _tries(lambda: _finish_file(file_id), lambda: _fail_file(file_id))
 
 
 def _drop(kind: str, item_id: int, drop) -> None:
@@ -300,8 +339,10 @@ def _drop(kind: str, item_id: int, drop) -> None:
 
 
 def run_drop_note(user_id: int, note_id: int) -> None:
-    _tries(lambda: _drop("drop_note", note_id, lambda: drop_note(user_id, note_id, [])), lambda: None)
+    with _guard("note", note_id):
+        _tries(lambda: _drop("drop_note", note_id, lambda: drop_note(user_id, note_id, [])), lambda: None)
 
 
 def run_drop_file(user_id: int, file_id: int) -> None:
-    _tries(lambda: _drop("drop_file", file_id, lambda: drop_file(user_id, file_id)), lambda: None)
+    with _guard("file", file_id):
+        _tries(lambda: _drop("drop_file", file_id, lambda: drop_file(user_id, file_id)), lambda: None)

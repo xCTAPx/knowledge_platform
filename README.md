@@ -14,7 +14,7 @@ You register, keep notes and attachments in one tape, and ask questions in a sav
 - Node.js 18+
 - PostgreSQL
 - Docker, for Qdrant, Redis, and the local chat model (Ollama)
-- An NVIDIA GPU. The API loads the embedder and the reranker on `cuda:0`. The indexing worker loads a second copy of the embedder
+- An NVIDIA GPU. The API loads the embedder and the reranker on `cuda:0`. Indexing starts two workers, and each loads its own copy of the embedder
 
 ## Backend
 
@@ -38,7 +38,7 @@ docker compose exec ollama ollama pull qwen2.5:1.5b
 uvicorn app.main:app --reload --port 8000
 ```
 
-In a second terminal, from `backend`, start the indexing worker. Uploads and note saves stay pending until this process is running:
+In a second terminal, from `backend`, start indexing. The command runs two workers. Uploads and note saves stay pending until it is running:
 
 ```bash
 # Windows
