@@ -8,8 +8,10 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 from app.core.log import logger
+from app.core.slots import slot
 
 log = logger("llm")
+SLOTS = 8
 
 
 def _post(payload: dict, timeout: int = 120) -> HTTPResponse:
@@ -52,53 +54,55 @@ def stream(prompt: str, max_tokens: int | None = None) -> Iterator[bytes]:
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
-    res = _post(payload)
 
     def chunks() -> Iterator[bytes]:
-        got = False
-        try:
-            with res:
-                while True:
-                    line = res.readline()
-                    if not line:
-                        break
-                    raw = line.decode().strip()
-                    if not raw.startswith("data:"):
-                        continue
-                    data = raw[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        piece = json.loads(data)["choices"][0]["delta"].get("content")
-                    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
-                        continue
-                    if piece:
-                        got = True
-                        yield str(piece).encode()
-        except Exception:
-            log.exception("stream failed")
-            raise
-        if not got:
-            log.error("stream empty")
+        with slot("llm", SLOTS):
+            res = _post(payload)
+            got = False
+            try:
+                with res:
+                    while True:
+                        line = res.readline()
+                        if not line:
+                            break
+                        raw = line.decode().strip()
+                        if not raw.startswith("data:"):
+                            continue
+                        data = raw[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            piece = json.loads(data)["choices"][0]["delta"].get("content")
+                        except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+                            continue
+                        if piece:
+                            got = True
+                            yield str(piece).encode()
+            except Exception:
+                log.exception("stream failed")
+                raise
+            if not got:
+                log.error("stream empty")
 
     return chunks()
 
 
 def complete(prompt: str, system: str, max_tokens: int = 24) -> str:
-    res = _post(
-        {
-            "model": settings.llm_model,
-            "stream": False,
-            "max_tokens": max_tokens,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
-        },
-        timeout=30,
-    )
-    with res:
-        data = json.loads(res.read().decode())
+    with slot("llm", SLOTS):
+        res = _post(
+            {
+                "model": settings.llm_model,
+                "stream": False,
+                "max_tokens": max_tokens,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+            timeout=30,
+        )
+        with res:
+            data = json.loads(res.read().decode())
     try:
         text = str(data["choices"][0]["message"]["content"]).strip()
     except (KeyError, IndexError, TypeError):
