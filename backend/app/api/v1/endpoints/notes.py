@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.v1.endpoints.files import FileOut
@@ -11,6 +11,7 @@ from app.api.v1.paging import Page, page_limit, sliced
 from app.core.database import get_db
 from app.core.jobs import queue_drop_file, queue_drop_note, queue_index_file, queue_index_note
 from app.core.security import require_auth
+from app.core.throttle import guard_library
 from app.core.uploads import file_response, store_upload, unlink
 from app.core.vectors import conceal, reveal
 from app.models.file import File
@@ -18,6 +19,7 @@ from app.models.note import Note
 from app.models.user import User
 
 router = APIRouter()
+FILE_LIMIT = 5
 
 
 class NoteIn(BaseModel):
@@ -61,6 +63,7 @@ def list_notes(
 
 @router.post("/notes", response_model=NoteOut)
 def create_note(data: NoteIn, user: User = Depends(require_auth), db: Session = Depends(get_db)):
+    guard_library(user.id)
     note = Note(user_id=user.id, title=data.title, content=data.content, tags=data.tags, files=[])
     queue_index_note(note, db)
     return note
@@ -69,6 +72,7 @@ def create_note(data: NoteIn, user: User = Depends(require_auth), db: Session = 
 @router.put("/notes/{note_id}", response_model=NoteOut)
 def update_note(note_id: int, data: NoteIn, user: User = Depends(require_auth), db: Session = Depends(get_db)):
     note = _owned(note_id, user, db)
+    guard_library(user.id)
     note.title = data.title
     note.content = data.content
     note.tags = data.tags
@@ -100,6 +104,10 @@ def delete_note(note_id: int, user: User = Depends(require_auth), db: Session = 
 @router.post("/notes/{note_id}/files", response_model=FileOut)
 def add_file(note_id: int, file: UploadFile, user: User = Depends(require_auth), db: Session = Depends(get_db)):
     note = _owned(note_id, user, db)
+    attached = db.scalar(select(func.count()).select_from(File).where(File.note_id == note.id)) or 0
+    if attached >= FILE_LIMIT:
+        raise HTTPException(400, "A note can have at most 5 files")
+    guard_library(user.id)
     name, stored = store_upload(file)
     row = File(user_id=user.id, note_id=note.id, name=name, stored=stored)
     queue_index_file(row, db)

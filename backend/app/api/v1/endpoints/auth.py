@@ -12,6 +12,7 @@ from app.core.security import (
     rotate_session,
     start_session,
 )
+from app.core.throttle import guard_auth
 from app.models.user import User
 
 router = APIRouter(prefix="/auth")
@@ -38,7 +39,8 @@ class LoginIn(BaseModel):
 
 
 @router.post("/register")
-def register(data: UserIn, response: Response, db: Session = Depends(get_db)):
+def register(data: UserIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    guard_auth(request, data.email)
     email = data.email.lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "Email already registered")
@@ -54,7 +56,8 @@ def register(data: UserIn, response: Response, db: Session = Depends(get_db)):
 
 
 @router.post("/login")
-def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
+def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    guard_auth(request, data.email)
     user = db.scalar(select(User).where(User.email == data.email.lower()))
     if not user or not bcrypt.checkpw(data.password.encode(), user.hashed_password.encode()):
         raise HTTPException(401, "Invalid email or password")

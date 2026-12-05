@@ -93,8 +93,8 @@ export default function HomePage() {
             onSubmit={async (event) => {
               if (await notes.onSave(event)) setOpen(false);
             }}
-            onPick={(picked) => notes.setPending([...notes.pending, ...picked])}
-            onRemovePending={(index) => notes.setPending(notes.pending.filter((_, i) => i !== index))}
+            onPick={notes.onPick}
+            onRemovePending={notes.onRemovePending}
           />
         }
         file={

@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { errMsg, keepBusy, tagsFrom } from "../lib/files";
+import { errMsg, keepBusy, NOTE_FILE_LIMIT, NOTE_FILE_LIMIT_ERROR, tagsFrom } from "../lib/files";
 import {
   createNote,
   deleteNote,
@@ -27,8 +27,24 @@ export function useNotes(feed: {
     setPending([]);
   }
 
+  function onPick(picked: File[]) {
+    const room = NOTE_FILE_LIMIT - (editing?.files.length ?? 0) - pending.length;
+    if (picked.length > room) setError(NOTE_FILE_LIMIT_ERROR);
+    else setError("");
+    if (room > 0) setPending([...pending, ...picked.slice(0, room)]);
+  }
+
+  function onRemovePending(index: number) {
+    setPending(pending.filter((_, i) => i !== index));
+    setError("");
+  }
+
   async function onSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if ((editing?.files.length ?? 0) + pending.length > NOTE_FILE_LIMIT) {
+      setError(NOTE_FILE_LIMIT_ERROR);
+      return false;
+    }
     const form = event.currentTarget;
     const data = new FormData(form);
     setError("");
@@ -92,6 +108,8 @@ export function useNotes(feed: {
     setEditing,
     setPending,
     cancel,
+    onPick,
+    onRemovePending,
     onSave,
     onDelete,
     onRemoveFile,

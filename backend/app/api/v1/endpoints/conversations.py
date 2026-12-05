@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
@@ -11,6 +11,7 @@ from app.core.library import library_excerpts, library_prompt
 from app.core.llm import complete, stream
 from app.core.log import logger
 from app.core.security import require_auth
+from app.core.throttle import guard_chat
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.user import User
 
@@ -129,11 +130,18 @@ def list_messages(conversation_id: int, user: User = Depends(require_auth), db: 
 
 
 @router.post("/conversations/{conversation_id}/messages")
-def send_message(conversation_id: int, data: MessageIn, user: User = Depends(require_auth), db: Session = Depends(get_db)):
+def send_message(
+    conversation_id: int,
+    data: MessageIn,
+    request: Request,
+    user: User = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
     row = _owned(conversation_id, user, db)
     text = data.text.strip()
     if not text:
         raise HTTPException(400, "Ask a question")
+    guard_chat(request)
     needs_title = not _count(row.id, db) or row.title == "New chat"
     if needs_title:
         row.title = _draft_title(text)

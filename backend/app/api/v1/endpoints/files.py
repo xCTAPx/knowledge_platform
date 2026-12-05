@@ -10,6 +10,7 @@ from app.api.v1.paging import Page, page_limit, sliced
 from app.core.database import get_db
 from app.core.jobs import queue_drop_file, queue_index_file
 from app.core.security import require_auth
+from app.core.throttle import guard_library
 from app.core.uploads import file_response, store_upload, unlink
 from app.core.vectors import conceal, reveal
 from app.models.file import File
@@ -50,6 +51,7 @@ def list_files(
 
 @router.post("/files", response_model=FileOut)
 def add_file(file: UploadFile, user: User = Depends(require_auth), db: Session = Depends(get_db)):
+    guard_library(user.id)
     name, stored = store_upload(file)
     row = File(user_id=user.id, note_id=None, name=name, stored=stored)
     queue_index_file(row, db)

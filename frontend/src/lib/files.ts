@@ -1,3 +1,5 @@
+export const NOTE_FILE_LIMIT = 5;
+export const NOTE_FILE_LIMIT_ERROR = "A note can have at most 5 files";
 export const FILE_ACCEPT = ".pdf,.txt,.md,application/pdf,text/plain,text/markdown";
 export const FILE_OK = /\.(pdf|txt|md)$/i;
 
